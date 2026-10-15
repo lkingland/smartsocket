@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" role="img" aria-labelledby="t d">
+  <title id="t">smartsocket</title>
+  <desc id="d">A YubiKey plugged into a circuit-traced brain, beside the word SMARTSOCKET in neon.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#140821"/>
+      <stop offset="1" stop-color="#05030a"/>
+    </linearGradient>
+    <radialGradient id="spark" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6c2" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#ffd23f" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#ff2bd6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe58a"/>
+      <stop offset="1" stop-color="#c98a12"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#3a1a5c" stroke-width="1" opacity="0.45"/>
+    </pattern>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="1" fill="#000" opacity="0.28"/>
+    </pattern>
+  </defs>
+
+  <rect width="960" height="340" rx="18" fill="url(#bg)"/>
+  <rect width="960" height="340" rx="18" fill="url(#grid)"/>
+
+  <!-- HUD corners -->
+  <g stroke="#00f0ff" stroke-width="2" fill="none" opacity="0.7">
+    <path d="M18 46V18H46"/><path d="M914 18H942V46"/><path d="M18 294V322H46"/><path d="M914 322H942V294"/>
+  </g>
+  <text x="56" y="36" fill="#00f0ff" opacity="0.75" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" letter-spacing="2">// GPG · SSH · YUBIKEY</text>
+  <text x="904" y="314" text-anchor="end" fill="#ff2bd6" opacity="0.75" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" letter-spacing="2">LINK ESTABLISHED_</text>
+
+  <!-- brain -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path filter="url(#soft)" stroke="#00f0ff" stroke-width="10" opacity="0.35"
+      d="M232 196C212 186 212 146 237 136C232 106 262 86 287 96C297 71 337 66 352 86C372 68 412 76 417 101C447 101 462 131 447 151C467 166 462 201 434 206C427 231 392 241 372 224C357 241 322 241 312 224C292 236 257 231 254 211C242 216 227 208 232 196Z"/>
+    <path filter="url(#glow)" stroke="#00f0ff" stroke-width="3"
+      d="M232 196C212 186 212 146 237 136C232 106 262 86 287 96C297 71 337 66 352 86C372 68 412 76 417 101C447 101 462 131 447 151C467 166 462 201 434 206C427 231 392 241 372 224C357 241 322 241 312 224C292 236 257 231 254 211C242 216 227 208 232 196Z"/>
+    <path filter="url(#glow)" stroke="#00f0ff" stroke-width="3" d="M380 228C392 246 420 246 428 230M350 236C352 252 348 266 344 278"/>
+    <g stroke="#7af7ff" stroke-width="2" opacity="0.8">
+      <path d="M352 86C340 124 366 156 350 202"/>
+      <path d="M262 146C282 136 300 156 322 146"/>
+      <path d="M302 112C320 122 332 104 356 118"/>
+      <path d="M266 188C290 176 306 198 336 186"/>
+      <path d="M372 156C392 146 410 166 432 156"/>
+      <path d="M384 120C396 132 410 126 420 134"/>
+      <path d="M380 196C394 186 410 198 424 190"/>
+    </g>
+    <!-- circuit traces -->
+    <g stroke="#ff2bd6" stroke-width="2" filter="url(#glow)">
+      <path d="M222 176H262V160H298V176H336V138H372" stroke-dasharray="6 6">
+        <animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.2s" repeatCount="indefinite"/>
+      </path>
+      <path d="M262 176V204H300V214" />
+      <path d="M336 176V196H392V176H412"/>
+      <path d="M372 138V112H396"/>
+    </g>
+    <g fill="#ff2bd6" stroke="none" filter="url(#glow)">
+      <circle cx="298" cy="160" r="4"/><circle cx="372" cy="138" r="4"/><circle cx="300" cy="214" r="4"/>
+      <circle cx="412" cy="176" r="4"/><circle cx="396" cy="112" r="4"/>
+    </g>
+  </g>
+
+  <!-- the junction spark -->
+  <circle cx="222" cy="176" r="34" fill="url(#spark)" opacity="0.9"/>
+
+  <!-- YubiKey -->
+  <g>
+    <rect x="186" y="162" width="38" height="28" rx="2" fill="url(#gold)" stroke="#ffe58a" stroke-width="1"/>
+    <g stroke="#8a5a00" stroke-width="2"><path d="M194 168V184M202 168V184M210 168V184M218 168V184"/></g>
+    <rect x="52" y="148" width="138" height="56" rx="16" fill="#0d0716" stroke="#ff2bd6" stroke-width="3" filter="url(#glow)"/>
+    <circle cx="74" cy="176" r="7" fill="#05030a" stroke="#ff2bd6" stroke-width="2"/>
+    <circle cx="124" cy="176" r="15" fill="none" stroke="#ffd23f" stroke-width="2" opacity="0.6" filter="url(#glow)"/>
+    <circle cx="124" cy="176" r="10" fill="url(#gold)">
+      <animate attributeName="opacity" values="1;0.55;1" dur="2.4s" repeatCount="indefinite"/>
+    </circle>
+    <path d="M150 166L156 176L150 186M160 166L166 176L160 186" stroke="#00f0ff" stroke-width="2" fill="none" opacity="0.8"/>
+  </g>
+
+  <!-- wordmark -->
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-weight="700" font-size="54" letter-spacing="3">
+    <text x="497" y="183" fill="#00f0ff" opacity="0.7">SMARTSOCKET</text>
+    <text x="491" y="179" fill="#ff2bd6" opacity="0.7">SMARTSOCKET</text>
+    <text x="494" y="181" fill="#f4ecff" filter="url(#glow)">SMARTSOCKET</text>
+  </g>
+  <rect x="494" y="196" width="408" height="3" fill="#ff2bd6" opacity="0.85" filter="url(#glow)"/>
+  <text x="494" y="228" fill="#7af7ff" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" letter-spacing="2.2">ONE SOCKET · THE RIGHT KEY · ANY HOP</text>
+
+  <rect width="960" height="340" rx="18" fill="url(#scan)"/>
+</svg>

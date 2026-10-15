@@ -1,60 +1,30 @@
-# smartsocket
+<p align="center">
+  <img src="assets/logo.svg" alt="smartsocket: a YubiKey plugged into a circuit-traced brain" width="100%">
+</p>
 
-**Use a YubiKey (or local keys) for GPG and SSH auth and signing — seamlessly,
-whether the key is plugged into the machine in front of you or forwarded over
-SSH from somewhere else.**
+**Carry your YubiKey anywhere, and every machine you SSH into signs and authenticates with it as if it were plugged in.**
 
-> **New to YubiKeys?** If you haven't set up a YubiKey for GPG signing and SSH
-> auth yet, start with the **[YubiKey Setup Guide](docs/yubikey-setup.md)** — it
-> walks you from a blank key all the way to signing and authenticating, then
-> hands back here for the remote-forwarding setup.
+`smartsocket` is a small router that sits behind the standard gpg-agent and ssh-agent sockets. For every request it finds the key that can actually do the work, whether that's in the machine in front of you or forwarded from the one you're holding, and sends the request there. Your tools never know it exists.
 
-`smartsocket` is a socket-activated router that sits in front of the standard
-`gpg-agent` and `ssh-agent` sockets. Your tools always connect to the same
-well-known paths; behind them, `smartsocket` figures out *where the usable key
-actually is* — a remotely forwarded YubiKey, a local one, or both — and routes
-each request to the right agent. PIN prompts are sent back to your own client's
-native pinentry, so signing and decryption Just Work no matter which end the key
-lives on.
+> **New to YubiKeys?** Start with the **[YubiKey Setup Guide](docs/yubikey-setup.md)**. It takes you from a blank key to signing and authenticating, then hands back here for forwarding.
 
-- **Drop-in** — occupies the normal socket paths; nothing downstream needs to
-  know it exists.
-- **Key-aware** — routes on whether a key can actually sign, not just whether
-  a socket is open.
-- **Local-or-remote** — prefers a forwarded key when present, falls back to a
-  local one automatically.
-- **GPG *and* SSH** — one router for both the Assuan signing socket and the
-  ssh-agent auth socket.
+## What it does
 
-## How `smartsocket` compares
+- **Your key follows you.** SSH into your desktop from a laptop, and commits you make there are signed by the key in your hand.
+- **Or it stays put.** Sit at the desk with the key plugged in, and everything works locally, session or no session.
+- **Two keys, no thought.** A forwarded key wins. Pull it, and the key in the machine takes over on the very next request.
+- **It routes on keys, not sockets.** It asks each agent whether it can actually sign. An empty forward never hijacks you.
+- **PIN prompts land on your screen.** When the server's own card needs a PIN, your laptop's native dialog asks for it.
+- **It's a drop-in.** It owns the standard socket paths, so ssh, git and gpg need no changes and no per-host config.
+- **One router for both.** GPG signing and SSH authentication go through the same logic.
 
-One socket path, the right key — whether your YubiKey is plugged into the
-machine in front of you or three SSH hops away.
+## Why not just forward the agent?
 
-Forwarding a hardware key to a remote host has always been a choice between two
-half-solutions. [`ssh-agent-switcher`][sas] gives you a **stable socket path**
-that proxies to whatever forwarded agent happens to be live — great for
-surviving `tmux`, but SSH-only and blind to whether the key behind that socket
-can actually do anything. The classic [gpg-agent-over-SSH recipe][gpgfwd]
-(`RemoteForward … S.gpg-agent.extra` + `StreamLocalBindUnlink yes`) handles GPG
-signing, but it's a brittle, hand-rolled dance where a remote gpg-agent will
-happily autostart and steal your forwarded socket out from under you.
+Forwarding a hardware key has always meant picking one of two half-solutions:
+- **[ssh-agent-switcher][sas]** gives you a stable socket path that proxies to whichever forwarded agent is live. It's great for surviving tmux, but it's SSH-only and can't tell whether the key behind the socket can do anything.
+- **The [gpg-agent forwarding recipe][gpgfwd]** (`RemoteForward … S.gpg-agent.extra` plus `StreamLocalBindUnlink yes`) handles GPG signing, but it's a hand-rolled setup, and a remote gpg-agent will happily autostart and steal your forwarded socket.
 
-**`smartsocket` sits at the intersection of those two ideas** — proxy-to-a-stable-path
-*and* the gpg-agent forwarding recipe — then adds the two things neither has:
-
-- **Key-presence routing.** Instead of picking the first socket that merely
-  *opens*, `smartsocket` probes for a genuinely usable key (`SCD SERIALNO` for
-  GPG, an offered identity for SSH) and routes to the one that can actually sign.
-- **Graceful local fallback with native-pinentry forwarding.** Remote key
-  present? Use it. Only a local YubiKey? Fall back to it automatically. PIN
-  prompts are forwarded back to *your* client's native pinentry via
-  `pinentry-smart` — no matter which end the key lives on.
-
-The result: your tooling always talks to the same socket, and `smartsocket`
-quietly makes sure it's backed by a key that works — local or remote, GPG or SSH.
-
-### Feature comparison
+`smartsocket` combines the stable path with GPG forwarding, then adds the two things neither has: **routing on whether a usable key is present**, and **automatic local fallback, with PIN prompts sent to your own screen**.
 
 | | **smartsocket** | [ssh-agent-switcher][sas] | [manual gpg-agent forward][gpgfwd] | 1Password SSH agent |
 |---|:---:|:---:|:---:|:---:|
@@ -75,160 +45,17 @@ different sweet spot.</sub>
 [sas]: https://github.com/jmmv/ssh-agent-switcher
 [gpgfwd]: https://wiki.gnupg.org/AgentForwarding
 
+## Quick start
 
-# Overview
+1. **On the server**, the machine you SSH into: `make install enable`.
+2. **On the client**, the machine you SSH from: forward both agent sockets in `~/.ssh/config` ([details](#client-configuration)).
+3. **On the server**, point `SSH_AUTH_SOCK` at `/run/user/1000/gnupg/S.gpg-agent.ssh` ([details](#shell-configuration)).
 
-Installs a socket router which chooses local or remote sockets for GPG
-signing and authentication based on availability.
+That's the whole setup. To have the server's own PIN prompts appear on your laptop too, add [pinentry forwarding](#pinentry-forwarding).
 
-Problem:
+## How it works
 
-I want to leave my desk, taking my YubiKey with me, and have both auth
-(ssh connections) and signing (git commits) work when connecting remotely over
-an ssh connection.
-
-I should also be able to use the desktop/server directly, key plugged in as
-normal, whether or not there exists an active ssh connection from a client with
-a key inserted.
-
-Solution:
-
-A socket proxy replacing the standard GPG sockets which intelligently
-routes ssh auth and gpg signing requests to either the local agent, or to auth
-forwarded socket from a remote connection.
-
-## Use Cases
-
-SSH Authentication and signing should work when either local to a stationary
-desktop/server where smartsocket is installed, or when connecting from
-a remote client such as a laptop or other physically distant server.
-
-Each case is just a different answer to one question — *does the remote hold a
-usable key?* (see [How It Works](#how-it-works) for the probe). In the diagrams:
-**green** = the path that lights up, **grey** = dormant, **🔑 amber** = a key
-that's physically present.
-
-### When Local:
-When server-local (not connected remotely via ssh) I am able to make SSH
-connections and sign git commits using a YubiKey plugged in locally.
-
-The remote socket isn't forwarded (no session), so the probe finds nothing and
-smartsocket routes to the local gpg-agent and its YubiKey.
-
-```mermaid
-flowchart LR
-    t["tools on server"] --> s(("smart"))
-    s -.->|"remote empty"| r["remote"]
-    s ==>|"routes local"| l["local gpg-agent"]
-    l --> ks["🔑 server key"]
-    kc["client key — none"]
-
-    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
-    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
-    classDef key fill:#fff3bf,stroke:#bf8700,color:#3d2f00;
-    class t,s,l on;
-    class r,kc off;
-    class ks key;
-```
-
-### When Remote - Single Key:
-When in physical posession of the key, I should be able to ssh and sign:
-- Locally on the connecting client as usual
-- Remotely over an ssh connection (via agent forwarding) using the key in my
-  posession.
-
-The key rides your SSH session onto the server; smartsocket probes the forwarded
-socket, sees a usable key, and routes remote. The server needs no key of its own.
-
-```mermaid
-flowchart LR
-    kc["🔑 client key"] ==>|"SSH forward"| r["remote"]
-    t["tools on server"] --> s(("smart"))
-    s ==>|"remote has key"| r
-    s -.->|"local: no card"| l["local gpg-agent"]
-    ks["server key — none"]
-
-    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
-    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
-    classDef key fill:#fff3bf,stroke:#bf8700,color:#3d2f00;
-    class t,s,r on;
-    class l,ks off;
-    class kc key;
-```
-
-### When Remote - Dual Keys:
-When both in possession of a key, and a duplicate key is left inserted in the
-server, I should be able to ssh auth and sign commits:
-- Locally on the connecting client using the key connected to the client.
-- Remotely on the server over the ssh connection using the key connected to
-  the client, taking precedence over the key connected to the server.
-- If the server's key is removed, it should seamlessly transition to the
-  single key use case above.
-
-The forwarded key wins by precedence; the server's own key sits idle on standby.
-Pull the client key (even while the session lingers) and the next probe finds the
-remote empty, so smartsocket seamlessly falls back to the idle server key.
-
-```mermaid
-flowchart LR
-    kc["🔑 client key"] ==>|"SSH forward"| r["remote"]
-    t["tools on server"] --> s(("smart"))
-    s ==>|"remote wins (precedence)"| r
-    s -.->|"standby"| l["local gpg-agent"]
-    l -.- ks["🔑 server key (idle)"]
-
-    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
-    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
-    classDef key fill:#fff3bf,stroke:#bf8700,color:#3d2f00;
-    classDef idle fill:#fff8dd,stroke:#c9a200,color:#5a4a00,stroke-dasharray:4 3;
-    class t,s,r on;
-    class kc key;
-    class l off;
-    class ks idle;
-```
-
-### When Neither (no key anywhere):
-No key is forwarded and none is plugged into the server. The remote probe finds
-nothing, so smartsocket still **fails toward local** — but the local agent has no
-card either, so the operation simply fails (as it should). Nothing is silently
-proxied to a keyless agent.
-
-```mermaid
-flowchart LR
-    t["tools on server"] --> s(("smart"))
-    s -.->|"remote empty"| r["remote"]
-    s ==>|"fails toward local"| l["local gpg-agent"]
-    l --> x["❌ no card —<br/>operation fails"]
-    kc["client key — none"]
-    ks["server key — none"]
-
-    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
-    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
-    classDef fail fill:#ffd7d5,stroke:#cf222e,color:#5a0a0a;
-    class t,s,l on;
-    class r,kc,ks off;
-    class x fail;
-```
-
-**Note:** Routing is based on **key presence**, not merely socket availability.
-If the remote socket is connectable but its agent holds no usable key — e.g. you
-SSH in without your key, or pull it while the session lingers — smartsocket
-automatically falls back to the local key. Remote takes precedence only when it
-actually carries a usable key (ssh: an offered identity; gpg: a reachable card).
-To force local while a *keyed* remote is connected, disconnect the session.
-
-
-## How It Works
-
-Your tools always connect to the **same two well-known sockets**. Behind them,
-`smartsocket` decides — per connection — which agent actually holds a usable key.
-
-### One router, many uses
-
-Everything that needs your key funnels through just two protocol sockets — the
-Assuan socket (`S.gpg-agent`) for signing/decryption and the ssh-agent socket
-(`S.gpg-agent.ssh`) for authentication — and `smartsocket` backs both with
-whichever YubiKey is currently usable, local or remote.
+Everything that needs your key goes through two sockets: the Assuan socket (`S.gpg-agent`) for signing and decryption, and the ssh-agent socket (`S.gpg-agent.ssh`) for authentication. `smartsocket` owns both and backs them with whichever YubiKey is usable right now.
 
 ```mermaid
 flowchart LR
@@ -249,132 +76,128 @@ flowchart LR
     class key key;
 ```
 
-### Socket activation + key-aware routing
+For each connection it asks one question: **does the forwarded agent hold a usable key?** For SSH, that means the agent offers at least one identity. For GPG, it means the agent can reach a card. If yes, the request goes to the remote. Otherwise, including on any error or timeout, it goes to the local agent. The internals are in **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 
-systemd owns the well-known paths and hands each accepted connection to
-`smartsocket`, which proxies it to the **remote** (forwarded from a laptop over
-SSH) or the **local** gpg-agent. The laptop reaches the remote sockets via
-`RemoteForward`; the local sockets are themselves socket-activated in front of a
-dedicated `gpg-agent-local`.
+### Every case, one question
+
+In the diagrams, **green** is the path that lights up, **grey** is dormant, and **🔑 amber** is a key that's physically present.
+
+**At the desk.** No session, so nothing is forwarded. The probe finds nothing and the local agent signs with the key in the machine.
 
 ```mermaid
 flowchart LR
-    subgraph laptop["💻 Client / laptop"]
-        ykc["🔑 YubiKey"] --- agc["gpg-agent<br/>+ ssh support"]
-    end
+    t["tools on server"] --> s(("smart"))
+    s -.->|"remote empty"| r["remote"]
+    s ==>|"routes local"| l["local gpg-agent"]
+    l --> ks["🔑 server key"]
+    kc["client key — none"]
 
-    subgraph host["🗄️ Server — smartsocket host"]
-        tools["Client tools<br/>ssh · git · gpg"]
-
-        subgraph wk["Well-known sockets (what clients use)"]
-            wkgpg["S.gpg-agent"]
-            wkssh["S.gpg-agent.ssh"]
-        end
-
-        smart(("smartsocket<br/>key-aware router"))
-
-        subgraph rem["Remote — forwarded over SSH"]
-            rgpg["S.gpg-agent.remote"]
-            rssh["S.gpg-agent.ssh.remote"]
-        end
-
-        subgraph loc["Local gpg-agent (socket-activated)"]
-            lgpg["S.gpg-agent.local"]
-            lssh["S.gpg-agent.ssh.local"]
-            agl["gpg-agent-local"]
-            lgpg --> agl
-            lssh --> agl
-        end
-
-        yks["🔑 local YubiKey<br/>(optional)"]
-
-        tools --> wk
-        wk -->|"systemd<br/>socket activation"| smart
-        smart -->|"remote holds a key"| rem
-        smart -->|"otherwise"| loc
-        agl --> yks
-    end
-
-    agc ==>|"SSH RemoteForward"| rem
-
-    classDef router fill:#cfe8ff,stroke:#0969da,stroke-width:2px,color:#082b52;
-    classDef sock fill:#efe6ff,stroke:#8250df,color:#2a1152;
+    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
+    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
     classDef key fill:#fff3bf,stroke:#bf8700,color:#3d2f00;
-    classDef agent fill:#d7f5dd,stroke:#1a7f37,color:#08260f;
-    class smart router;
-    class wkgpg,wkssh,rgpg,rssh,lgpg,lssh sock;
-    class ykc,yks key;
-    class agc,agl agent;
+    class t,s,l on;
+    class r,kc off;
+    class ks key;
 ```
 
-### The routing decision
-
-For each connection, smartsocket probes the `.remote` socket: it must be
-connectable **and** hold a usable key (ssh-agent: at least one offered identity;
-gpg/Assuan: a card serial from `SCD SERIALNO`). If so, it proxies to remote;
-otherwise — remote unreachable, connectable-but-empty, or any probe
-error/timeout — it **fails toward local**.
+**Away, one key.** The key rides your SSH session onto the server. The probe sees it and routes remote. The server needs no key of its own, and the same key still works locally on the laptop.
 
 ```mermaid
-flowchart TD
-    start(["New connection on<br/>S.gpg-agent · S.gpg-agent.ssh"]) --> probe{"Probe the .remote socket —<br/>backed by a usable key?"}
-    probe -->|"ssh: ≥1 identity offered<br/>gpg: SCD SERIALNO returns a card serial"| remote["Route to REMOTE<br/>forwarded YubiKey"]
-    probe -->|"unreachable · empty · malformed · timeout"| local["Route to LOCAL<br/>local gpg-agent"]
+flowchart LR
+    kc["🔑 client key"] ==>|"SSH forward"| r["remote"]
+    t["tools on server"] --> s(("smart"))
+    s ==>|"remote has key"| r
+    s -.->|"local: no card"| l["local gpg-agent"]
+    ks["server key — none"]
 
-    classDef active fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
-    classDef fallback fill:#ffe1c2,stroke:#bc4c00,stroke-width:2px,color:#5a2600;
-    classDef q fill:#cfe8ff,stroke:#0969da,color:#082b52;
-    class remote active;
-    class local fallback;
-    class probe q;
+    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
+    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
+    classDef key fill:#fff3bf,stroke:#bf8700,color:#3d2f00;
+    class t,s,r on;
+    class l,ks off;
+    class kc key;
 ```
 
-**No configuration needed** — clients use standard socket paths and smartsocket
-handles the routing transparently.
+**Away, two keys.** A duplicate key stays in the server. The forwarded key wins by precedence and the server's key waits on standby. Pull the client key, even while the session lingers, and the next request falls back to the server's key without a hitch.
 
-## Installation
+```mermaid
+flowchart LR
+    kc["🔑 client key"] ==>|"SSH forward"| r["remote"]
+    t["tools on server"] --> s(("smart"))
+    s ==>|"remote wins (precedence)"| r
+    s -.->|"standby"| l["local gpg-agent"]
+    l -.- ks["🔑 server key (idle)"]
+
+    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
+    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
+    classDef key fill:#fff3bf,stroke:#bf8700,color:#3d2f00;
+    classDef idle fill:#fff8dd,stroke:#c9a200,color:#5a4a00,stroke-dasharray:4 3;
+    class t,s,r on;
+    class kc key;
+    class l off;
+    class ks idle;
+```
+
+**No key anywhere.** Nothing is forwarded and nothing is plugged in. The router still routes local, the local agent has no card, and the operation fails, as it should. Nothing is quietly handed to a keyless agent.
+
+```mermaid
+flowchart LR
+    t["tools on server"] --> s(("smart"))
+    s -.->|"remote empty"| r["remote"]
+    s ==>|"fails toward local"| l["local gpg-agent"]
+    l --> x["❌ no card —<br/>operation fails"]
+    kc["client key — none"]
+    ks["server key — none"]
+
+    classDef on fill:#d7f5dd,stroke:#1a7f37,stroke-width:2px,color:#08260f;
+    classDef off fill:#ececec,stroke:#b0b0b0,color:#6b6b6b;
+    classDef fail fill:#ffd7d5,stroke:#cf222e,color:#5a0a0a;
+    class t,s,l on;
+    class r,kc,ks off;
+    class x fail;
+```
+
+To force local while a keyed remote is connected, disconnect the session.
+
+---
+
+## Setup in depth
+
+### Installation
+
+On the server:
 
 ```bash
 make install
 make enable
 ```
 
-This will:
-1. Install the smartsocket binary and systemd units
-2. Mask the original gpg-agent socket units
-3. Enable the smartsocket and local gpg-agent socket units
+This builds and installs `smartsocket` and `pinentry-smart` to `~/.local/bin` and the systemd user units to `~/.local/share/systemd/user`. `make enable` masks the stock gpg-agent socket units and enables smartsocket's sockets and a dedicated local gpg-agent.
 
-## Socket Paths
+### Socket paths
 
-**Standard paths (intercepted by smartsocket):**
-- `/run/user/1000/gnupg/S.gpg-agent` - GPG operations
-- `/run/user/1000/gnupg/S.gpg-agent.ssh` - SSH authentication
+**Standard paths, owned by smartsocket:**
+- `/run/user/1000/gnupg/S.gpg-agent` for GPG operations
+- `/run/user/1000/gnupg/S.gpg-agent.ssh` for SSH authentication
 
-**Remote sockets (forwarded from laptop via SSH):**
+**Remote sockets, forwarded from the client over SSH:**
 - `/run/user/1000/gnupg/S.gpg-agent.remote`
 - `/run/user/1000/gnupg/S.gpg-agent.ssh.remote`
 
-**Local sockets (local gpg-agent fallback):**
+**Local sockets, the local gpg-agent fallback:**
 - `/run/user/1000/gnupg/S.gpg-agent.local`
 - `/run/user/1000/gnupg/S.gpg-agent.ssh.local`
 
-## SSH Client Configuration (Laptop)
+### Client configuration
 
-On the machine you SSH *from* (e.g., your laptop with the YubiKey), configure
-SSH to forward both gpg-agent sockets.
-
-### Prerequisites
-
-Ensure gpg-agent is running with SSH support on your laptop:
+On the machine you SSH *from*, the one holding the YubiKey, run gpg-agent with SSH support:
 
 ```bash
 # ~/.gnupg/gpg-agent.conf
 enable-ssh-support
 ```
 
-### SSH Config
-
-Add to `~/.ssh/config` on your laptop:
+Then forward both agent sockets in `~/.ssh/config`:
 
 ```
 Host myserver
@@ -388,7 +211,7 @@ Host myserver
     StreamLocalBindUnlink yes
 ```
 
-### Finding Your Local Socket Paths
+To find your local socket paths:
 
 ```bash
 # GPG socket
@@ -402,19 +225,17 @@ gpgconf --list-dirs agent-ssh-socket
 # macOS: /Users/username/.gnupg/S.gpg-agent.ssh
 ```
 
-### Server-Side sshd Configuration
+### Server sshd configuration
 
-On the target machine, ensure `/etc/ssh/sshd_config` includes:
+On the server, make sure `/etc/ssh/sshd_config` includes the following, so SSH can clean up stale forwarded sockets on reconnect:
 
 ```
 StreamLocalBindUnlink yes
 ```
 
-This allows SSH to clean up stale forwarded sockets on reconnect.
+### Shell configuration
 
-## Shell Configuration
-
-Set `SSH_AUTH_SOCK` to the standard path in your shell config:
+On the server, point `SSH_AUTH_SOCK` at the standard path:
 
 ```bash
 # .bashrc / .zshrc
@@ -426,45 +247,13 @@ export SSH_AUTH_SOCK=/run/user/1000/gnupg/S.gpg-agent.ssh
 $env.SSH_AUTH_SOCK = "/run/user/1000/gnupg/S.gpg-agent.ssh"
 ```
 
-## Pinentry Forwarding
+### Pinentry forwarding
 
-When the **local** key serves (no remote connected, or the remote is keyless),
-gpg-agent needs the local card's PIN. On a headless / windowless server the default
-curses pinentry is awkward (and unusable for a non-interactive agent). `pinentry-smart`
-instead forwards the PIN prompt to the **client's native pinentry** (e.g.
-`pinentry-mac`) over a reverse-forwarded socket, falling back to a local pinentry when
-no client is connected. It rides the client's existing **outbound** SSH session — no
-inbound SSH to the client, and no credential stored on the server.
+When the server's **local** key serves, because no remote is connected or the remote is keyless, gpg-agent needs that card's PIN. On a headless server the default curses pinentry is awkward, and an unattended agent can't use it at all. `pinentry-smart` sends the prompt to the **client's native pinentry**, such as `pinentry-mac`, over a reverse-forwarded socket. With no client connected, it falls back to a local pinentry. It rides your existing outbound SSH session, so the server never connects back to the client and stores no credential. How it decides safely is in [ARCHITECTURE.md](ARCHITECTURE.md#pinentry-smart).
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant A as gpg-agent-local
-    participant P as pinentry-smart
-    participant C as client pinentry (laptop)
+`make install` already put `pinentry-smart` in `~/.local/bin/`.
 
-    Note over A,P: on the server — local YubiKey serves, card PIN needed
-    A->>P: exec, then speak Assuan over stdin/stdout
-    P->>P: is S.pinentry a live pinentry socket?
-    alt client connected — socket live, sends Assuan "OK"
-        P->>C: relay dialogue over reverse-forwarded S.pinentry
-        C->>C: native dialog drawn in laptop GUI, user types PIN
-        C-->>A: PIN (relayed back through pinentry-smart)
-        Note over A: unlock local YubiKey ✅
-    else no client / stale socket
-        P-->>A: syscall.Exec local fallback (pinentry-curses)
-        Note over A: PIN read on server console ✅
-    end
-```
-
-`make install` builds and installs `pinentry-smart` to `~/.local/bin/`.
-
-### Server (where smartsocket runs)
-
-Point gpg-agent at the wrapper and reload. **The path must be absolute** —
-gpg-agent spawns `pinentry-program` directly with **no PATH search**, so a bare
-name (`pinentry-smart`) fails with `can't connect to the PIN entry module …:
-IPC connect call failed` / `No pinentry`.
+**On the server**, point gpg-agent at it and reload. **The path must be absolute**: gpg-agent runs `pinentry-program` with no PATH search, so a bare `pinentry-smart` fails with `can't connect to the PIN entry module …: IPC connect call failed` or `No pinentry`.
 
 ```
 # ~/.gnupg/gpg-agent.conf
@@ -475,91 +264,28 @@ pinentry-program /home/<you>/.local/bin/pinentry-smart
 systemctl --user restart gpg-agent-local.service   # re-read the config
 ```
 
-`pinentry-smart` forwards to the client iff `/run/user/<uid>/gnupg/S.pinentry` is a
-live pinentry (i.e. the client is connected and its responder is up); otherwise it
-execs the local fallback (`/usr/bin/pinentry-curses` by default). Both are overridable
-via `PINENTRY_SMART_SOCKET` and `PINENTRY_SMART_FALLBACK`.
+`pinentry-smart` forwards to the client only if `/run/user/<uid>/gnupg/S.pinentry` is a live pinentry, meaning the client is connected and its responder is up. Otherwise it runs the local fallback, `/usr/bin/pinentry-curses` by default. `PINENTRY_SMART_SOCKET` and `PINENTRY_SMART_FALLBACK` override both.
 
-### Client (the machine you SSH from)
-
-Reverse-forward a pinentry socket back to the server (alongside the gpg-agent
-forwards), and run a small responder that hands each connection to your native
-pinentry. In `~/.ssh/config`, under the server's `Host` block:
+**On the client**, reverse-forward a pinentry socket to the server, alongside the agent forwards, under the server's `Host` block:
 
 ```
 RemoteForward /run/user/1000/gnupg/S.pinentry /Users/<you>/.hamr/pinentry.sock
 StreamLocalBindUnlink yes
 ```
 
-Run the responder **in your GUI login session** so the native dialog can draw —
-test it from a GUI terminal first:
+Then run a small responder **in your GUI login session**, so the native dialog can draw. Test it from a GUI terminal first:
 
 ```bash
 socat UNIX-LISTEN:$HOME/.hamr/pinentry.sock,fork,unlink-early EXEC:$(which pinentry-mac)
 ```
 
-`socat` is the listener-and-launcher: the SSH `RemoteForward` delivers to a *socket*,
-but `pinentry-mac` speaks Assuan on stdin/stdout — so `UNIX-LISTEN` gives the forward a
-target and `EXEC` spawns a fresh `pinentry-mac` per connection with the socket wired to
-its stdio (`fork` = one per PIN request). It runs silently; the popup is the output.
+The SSH forward delivers to a socket, but `pinentry-mac` speaks Assuan on stdin and stdout. `socat` bridges the two: `UNIX-LISTEN` gives the forward a target, and `EXEC` starts a fresh `pinentry-mac` for each connection with the socket wired to its stdio. `fork` means one per PIN request. It runs silently; the popup is the output.
 
-Once proven, make it permanent with a user **LaunchAgent** (`~/Library/LaunchAgents/
-io.kingland.hamr.pinentry.plist`, `RunAtLoad`+`KeepAlive`, args `socat UNIX-LISTEN:…
-EXEC:…/pinentry-mac`) — it stays in the GUI session and survives reconnects/reboots.
+Once it works, make it permanent with a user LaunchAgent (`~/Library/LaunchAgents/io.kingland.hamr.pinentry.plist`, with `RunAtLoad` and `KeepAlive`, running the same `socat` command). It stays in the GUI session and survives reconnects and reboots.
 
-With the session up, the server's local-card PIN prompt pops as your native pinentry;
-with it down, the server falls back to its local pinentry automatically (the forwarded
-socket disappears on disconnect via `StreamLocalBindUnlink`).
+With the session up, the server's PIN prompt pops up as your native pinentry. With it down, the server falls back to its local pinentry automatically, since `StreamLocalBindUnlink` removes the forwarded socket on disconnect.
 
-## Known Issues
-
-### Free-running gpg-agent steals smartsocket's sockets
-
-Symptom: connections via `S.gpg-agent` or `S.gpg-agent.ssh` bypass
-smartsocket and hit a local gpg-agent instead — e.g. `ssh-add -L`
-returns "no identities" or only the local key when a remote key
-should be in play. `ss -lxn | grep S.gpg-agent` shows two listeners
-on the same path (smartsocket's, backlog 4096; the rogue's, backlog
-64).
-
-Note: since smartsocket became key-aware, "only the local key when a
-remote key should be in play" can *also* be smartsocket correctly
-falling back to local because the remote probe found no usable key
-(empty remote agent, or a slow forward that exceeded the probe
-deadline) — not a steal. The **two-listeners** check above is the
-discriminator: two listeners on one path = rogue steal (recover
-below); a single listener = smartsocket's own key-aware decision
-(check the remote actually holds a key / isn't laggy).
-
-Cause: any process that runs `gpg-agent --use-standard-socket --daemon`
-(directly or via `gpgconf --launch gpg-agent`, or via `gpg-connect-agent`
-without `--no-autostart`) will `unlink()` smartsocket's socket file at
-`/run/user/<uid>/gnupg/S.gpg-agent{,.ssh}` and re-bind its own listener
-there. systemd's listener inode survives in the kernel but the
-filesystem path now points to the rogue, so smartsocket is bypassed.
-
-Recovery: restart the smartsocket socket units so they re-bind the
-filesystem paths.
-
-```bash
-pkill -f 'gpg-agent.*--daemon'
-systemctl --user restart smartsocket-gpg.socket smartsocket-ssh.socket
-```
-
-Prevention: keep shell rc files and SSH config from auto-launching
-gpg-agent.
-
-- Remove `gpgconf --launch gpg-agent` from shell startup (`.bashrc`,
-  `config.nu`, etc.) — smartsocket + `gpg-agent-local.service` are
-  socket-activated, so no explicit launch is needed.
-- If you have a `Match host * exec "gpg-connect-agent UPDATESTARTUPTTY
-  /bye"` block in `~/.ssh/config` for pinentry-tty integration, add
-  `--no-autostart`:
-  ```
-  Match host * exec "gpg-connect-agent --no-autostart UPDATESTARTUPTTY /bye"
-  ```
-
-## Management
+### Management
 
 ```bash
 make status    # Check all socket and service status
@@ -568,25 +294,45 @@ make enable    # Enable smartsocket (masks original gpg-agent)
 make uninstall # Remove everything
 ```
 
-## Standalone Mode
+### Standalone mode
 
-For testing or non-systemd systems, smartsocket can run in standalone mode
-where it creates its own `.smart` suffixed sockets:
+For testing, or on systems without systemd, smartsocket can run on its own and listen on `.smart` sockets instead:
 
 ```bash
 ./smartsocket
 ```
 
-In standalone mode, you'll need to configure clients to use the `.smart` paths.
+Clients then have to be pointed at the `.smart` paths.
 
-## Systemd Units
+### systemd units
 
-**Smartsocket:**
-- `smartsocket-gpg.socket` - Listens on `S.gpg-agent`
-- `smartsocket-ssh.socket` - Listens on `S.gpg-agent.ssh`
-- `smartsocket.service` - The proxy service
+- `smartsocket-gpg.socket` listens on `S.gpg-agent`.
+- `smartsocket-ssh.socket` listens on `S.gpg-agent.ssh`.
+- `smartsocket.service` is the router.
+- `gpg-agent-local.socket` listens on `S.gpg-agent.local`.
+- `gpg-agent-ssh-local.socket` listens on `S.gpg-agent.ssh.local`.
+- `gpg-agent-local.service` is the local gpg-agent.
 
-**Local gpg-agent:**
-- `gpg-agent-local.socket` - Listens on `S.gpg-agent.local`
-- `gpg-agent-ssh-local.socket` - Listens on `S.gpg-agent.ssh.local`
-- `gpg-agent-local.service` - Local gpg-agent instance
+## Known issues
+
+### A free-running gpg-agent steals smartsocket's sockets
+
+**Symptom.** Connections to `S.gpg-agent` or `S.gpg-agent.ssh` bypass smartsocket and reach a local gpg-agent instead. For example, `ssh-add -L` returns "no identities", or only the local key, when a remote key should be in play.
+
+**Check first.** Run `ss -lxn | grep S.gpg-agent`. Two listeners on the same path mean a rogue agent stole it: smartsocket's has a backlog of 4096, the rogue's 64. A single listener means smartsocket is working and chose local on purpose, because the remote held no usable key or answered too slowly. In that case, check the remote.
+
+**Cause.** Anything that starts `gpg-agent --daemon` replaces the socket file with its own: `gpgconf --launch gpg-agent`, or `gpg-connect-agent` without `--no-autostart`. The details are in [ARCHITECTURE.md](ARCHITECTURE.md#the-rogue-agent-failure).
+
+**Recovery.** Restart the socket units so they re-bind the paths:
+
+```bash
+pkill -f 'gpg-agent.*--daemon'
+systemctl --user restart smartsocket-gpg.socket smartsocket-ssh.socket
+```
+
+**Prevention.** Keep shell startup and SSH config from launching gpg-agent:
+- Remove `gpgconf --launch gpg-agent` from `.bashrc`, `config.nu` and the like. smartsocket and `gpg-agent-local.service` are socket-activated, so no launch is needed.
+- If `~/.ssh/config` has a `Match host * exec "gpg-connect-agent UPDATESTARTUPTTY /bye"` block for pinentry-tty, add `--no-autostart`:
+  ```
+  Match host * exec "gpg-connect-agent --no-autostart UPDATESTARTUPTTY /bye"
+  ```
