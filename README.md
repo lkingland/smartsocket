@@ -283,7 +283,7 @@ The SSH forward delivers to a socket, but `pinentry-mac` speaks Assuan on stdin 
 
 Once it works, make it permanent with a user LaunchAgent (`~/Library/LaunchAgents/io.kingland.hamr.pinentry.plist`, with `RunAtLoad` and `KeepAlive`, running the same `socat` command). It stays in the GUI session and survives reconnects and reboots.
 
-With the session up, the server's PIN prompt pops up as your native pinentry. With it down, the server falls back to its local pinentry automatically, since `StreamLocalBindUnlink` removes the forwarded socket on disconnect.
+With the session up, the server's PIN prompt pops up as your native pinentry. With it down, the server falls back to its local pinentry automatically, since `StreamLocalBindUnlink` removes the forwarded socket on disconnect. If the session drops while a prompt is open, the prompt fails rather than waiting, so the card is free for the next request.
 
 ### Management
 

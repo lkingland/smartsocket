@@ -179,6 +179,12 @@ sequenceDiagram
 1. **Is a client there?** `S.pinentry` exists only while the client's SSH session is up: the client `RemoteForward`s it, and sshd's `StreamLocalBindUnlink yes` clears it on teardown. The path must be a socket.
 2. **Is a pinentry behind it?** Dial with a 2 s timeout, then wait up to 3 s for a line starting with `OK`. A socket left over from a dead responder gives EOF or garbage here.
 3. **Commit.** Only after the greeting does it read anything from gpg-agent. It replays the greeting it consumed to gpg-agent, clears the deadline, and relays both directions until the dialogue ends.
+   The relay ends when either side does, not when both have. If the client leaves with the prompt still open, gpg-agent is waiting for an answer and will never write again, so a relay that waited for both sides would hold the card for as long as gpg-agent lives, and every later card request would queue behind it. So:
+   - The far end closing after gpg-agent's `BYE` is the dialogue finishing, and the relay ends cleanly.
+   - The far end closing at any other point is an abandoned prompt. `pinentry-smart` exits 1: its closed stdout fails gpg-agent's pending read, so the card is free again, and the status marks it in the logs.
+   - gpg-agent hanging up first gives the far end up to 5 s to finish, then the relay ends anyway.
+
+   This ends a prompt whose client has gone. A prompt still showing on a client he has walked away from is gpg-agent's `pinentry-timeout` to bound.
 4. **Otherwise, fall back.** Because nothing was read from stdin yet, the local pinentry gets a clean dialogue. `fallback` uses `syscall.Exec` to replace the process rather than fork a child. The local pinentry then keeps gpg-agent's pid, descriptors, process group and controlling tty. A forked child lands in another process group, cannot take the tty's foreground to read the PIN, and the agent reports "agent refused operation".
 
 The socket path defaults to `/run/user/<uid>/gnupg/S.pinentry` and the
@@ -209,10 +215,14 @@ steps.
 | `TestGpgCardPresent` | The Assuan probe: card present, key pulled, a bad greeting, a bare `OK` with no serial, a serial after a status line, and an unreachable socket. |
 | `TestRemoteUsableDispatch` | Each socket type gets its own probe, and an unknown type routes local. |
 | `TestProbeFailsClosedOnTimeout` | A remote that never answers routes local. |
-| `TestForwardLiveRemote` | `pinentry-smart` relays a full dialogue to a live pinentry. |
+| `TestForwardLiveRemote` | `pinentry-smart` relays a full dialogue to a live pinentry, and half-closes the socket when gpg-agent's side ends. |
 | `TestForwardDeadResponder` | A socket with no responder behind it falls back, and leaves gpg-agent's input unread for the fallback. |
 | `TestForwardNonOKGreeting` | A greeting other than `OK` falls back. |
 | `TestForwardNoSocket` | No socket at all falls back. |
+| `TestForwardEndsWhenTheFarEndLeaves` | A client that leaves mid-prompt ends the relay even though gpg-agent is still waiting, as abandoned. |
+| `TestForwardAnsweredDialogueEndsClean` | The far end closing after `BYE` is a finished dialogue, and its reply is relayed. |
+| `TestForwardGpgAgentLeavingIsBounded` | gpg-agent hanging up gives a silent far end only a short grace. |
+| `TestAnAbandonedPromptExitsNonZero` | The binary itself exits, with status 1, when its client leaves. |
 
 Run them with `go test ./...`.
 
